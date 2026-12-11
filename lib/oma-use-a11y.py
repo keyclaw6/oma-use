@@ -112,13 +112,22 @@ def get_sway_windows(swaysock: str | None) -> list[dict]:
     def walk(node):
         if node.get("type") in ("con", "floating_con") and node.get("pid"):
             r = node.get("rect") or {}
+            wr = node.get("window_rect") or {}
+            rx, ry = int(r.get("x", 0)), int(r.get("y", 0))
+            rw, rh = int(r.get("width", 0)), int(r.get("height", 0))
+            cx = rx + int(wr.get("x", 0))
+            cy = ry + int(wr.get("y", 0))
+            cw = int(wr.get("width", 0)) or rw
+            ch = int(wr.get("height", 0)) or rh
             wins.append({
                 "id": node.get("id"),
                 "pid": node.get("pid"),
                 "app_id": node.get("app_id") or (node.get("window_properties") or {}).get("class") or "",
                 "title": node.get("name") or "",
+                "shell": node.get("shell") or "",
                 "focused": bool(node.get("focused")),
-                "rect": [int(r.get("x", 0)), int(r.get("y", 0)), int(r.get("width", 0)), int(r.get("height", 0))],
+                "rect": [rx, ry, rw, rh],
+                "content_rect": [cx, cy, cw, ch],
             })
         for child in node.get("nodes", []) + node.get("floating_nodes", []):
             walk(child)
@@ -181,7 +190,7 @@ def collect_tree(window_query: str = "", include_all: bool = False, swaysock: st
     items = []
     seen_keys = set()
 
-    def walk(node, app_name: str, win_rect: list[int], win_title: str, win_id, depth: int = 0):
+    def walk(node, app_name: str, win_rect: list[int], win_title: str, win_id, win_shell: str = "", depth: int = 0):
         if depth > 22 or len(items) >= limit:
             return
         try:
@@ -204,9 +213,10 @@ def collect_tree(window_query: str = "", include_all: bool = False, swaysock: st
                     pass
                 matched = match_window_rect(app_name, name, fw, fh, wins)
                 if matched:
-                    win_rect = matched["rect"]
+                    win_rect = matched.get("content_rect") or matched["rect"]
                     win_title = matched["title"]
                     win_id = matched["id"]
+                    win_shell = matched.get("shell") or ""
                 if wq:
                     hay = f"{app_name} {name} {win_title} {win_id or ''}".lower()
                     if wq not in hay:
@@ -225,18 +235,20 @@ def collect_tree(window_query: str = "", include_all: bool = False, swaysock: st
                         wx, wy, ww, wh = win_rect
                         gx, gy = ex, ey
                         if ww > 0 and wh > 0:
-                            if not include_all:
-                                in_local = (ex + ew > 2 and ey + eh > 2 and ex < ww - 2 and ey < wh - 2)
+                            # Wayland (xdg_shell) clients do not know their global compositor origin,
+                            # so AT-SPI2 CoordType.SCREEN extents are always surface-local.
+                            # XWayland clients report global X11 root coordinates directly.
+                            if win_shell != "xwayland":
+                                gx = ex + wx
+                                gy = ey + wy
+                            elif wx > 0 or wy > 0:
                                 in_global = (ex + ew > wx + 2 and ey + eh > wy + 2 and ex < wx + ww - 2 and ey < wy + wh - 2)
-                                if not (in_local or in_global):
-                                    ew = 0
-                            if ew > 0 and (wx > 0 or wy > 0):
-                                if ex < wx - 4 or ey < wy - 4 or (ex < ww and ey < wh and not (ex >= wx and ey >= wy)):
+                                if not in_global:
                                     gx = ex + wx
                                     gy = ey + wy
-                                if not include_all:
-                                    if gx + ew <= wx + 2 or gy + eh <= wy + 2 or gx >= wx + ww - 2 or gy >= wy + wh - 2:
-                                        ew = 0
+                            if not include_all:
+                                if gx + ew <= wx + 2 or gy + eh <= wy + 2 or gx >= wx + ww - 2 or gy >= wy + wh - 2:
+                                    ew = 0
 
                         if ew >= 4:
                             cx = gx + ew // 2
@@ -261,7 +273,7 @@ def collect_tree(window_query: str = "", include_all: bool = False, swaysock: st
             for i in range(min(n_ch, 200)):
                 ch = node.get_child_at_index(i)
                 if ch:
-                    walk(ch, app_name, win_rect, win_title, win_id, depth + 1)
+                    walk(ch, app_name, win_rect, win_title, win_id, win_shell, depth + 1)
         except Exception:
             pass
 
@@ -272,10 +284,11 @@ def collect_tree(window_query: str = "", include_all: bool = False, swaysock: st
                 continue
             aname = (app.get_name() or "app").strip()
             default_win = match_window_rect(aname, "", 0, 0, wins)
-            default_rect = default_win["rect"] if default_win else [0, 0, 0, 0]
+            default_rect = (default_win.get("content_rect") or default_win["rect"]) if default_win else [0, 0, 0, 0]
             default_title = default_win["title"] if default_win else ""
             default_id = default_win["id"] if default_win else None
-            walk(app, aname, default_rect, default_title, default_id, 0)
+            default_shell = (default_win.get("shell") or "") if default_win else ""
+            walk(app, aname, default_rect, default_title, default_id, default_shell, 0)
         except Exception:
             continue
 
@@ -434,6 +447,159 @@ def find_target(items: list[dict], ref: int | None, name: str | None, role: str 
         if hits:
             return hits[0]
     return None
+
+
+def semantic_act(
+    window_query: str = "",
+    name: str = "",
+    role: str = "",
+    action_name: str = "",
+    swaysock: str | None = None,
+    target_box: list[int] | None = None,
+    target_window_id: int | None = None,
+) -> dict:
+    """Invoke an AT-SPI2 Action directly on the matched accessible node (no raw pointer needed)."""
+    Atspi = _load_atspi()
+    wins = get_sway_windows(swaysock)
+    wq = window_query.lower().strip()
+    nq = (name or "").strip().lower()
+    rq = (role or "").strip().lower()
+    aq = (action_name or "").strip().lower()
+
+    desktop = Atspi.get_desktop(0)
+    n_apps = desktop.get_child_count()
+    if n_apps < 0:
+        raise RuntimeError("AT-SPI2 desktop unreachable (is AT_SPI_BUS_ADDRESS running?)")
+
+    candidates = []
+
+    def walk(node, app_name: str, win_rect: list[int], win_title: str, win_id, win_shell: str = "", depth: int = 0):
+        if depth > 22:
+            return
+        try:
+            raw_role = (node.get_role_name() or "").strip().lower()
+            short_role = ROLE_SHORT.get(raw_role, raw_role)
+            nname = " ".join((node.get_name() or "").split())
+
+            if raw_role in ("frame", "window", "dialog") and depth <= 2:
+                fw = fh = 0
+                try:
+                    comp = node.get_component_iface()
+                    if comp:
+                        ext = comp.get_extents(Atspi.CoordType.SCREEN)
+                        fw, fh = ext.width, ext.height
+                except Exception:
+                    pass
+                matched = match_window_rect(app_name, nname, fw, fh, wins)
+                if matched:
+                    win_rect = matched.get("content_rect") or matched["rect"]
+                    win_title = matched["title"]
+                    win_id = matched["id"]
+                    win_shell = matched.get("shell") or ""
+                if target_window_id is not None and win_id != target_window_id:
+                    return
+                if wq and wq not in f"{app_name} {nname} {win_title} {win_id or ''}".lower():
+                    return
+
+            if target_window_id is not None and win_id != target_window_id:
+                # Only prune leaf matching; keep walking application root into its frames
+                if depth > 1:
+                    return
+
+            role_ok = (not rq) or (rq in short_role or rq in raw_role)
+            win_ok = (target_window_id is None) or (win_id == target_window_id)
+            if win_ok and role_ok and (not nq or nq in nname.lower()):
+                act = node.get_action_iface()
+                n_actions = act.get_n_actions() if act else 0
+                if n_actions > 0:
+                    score = 0
+                    if nq:
+                        if nname.lower() == nq:
+                            score += 100
+                        elif nname.lower().startswith(nq):
+                            score += 60
+                        else:
+                            score += 30
+                    if target_box:
+                        try:
+                            comp = node.get_component_iface()
+                            if comp:
+                                ext = comp.get_extents(Atspi.CoordType.SCREEN)
+                                wx, wy = win_rect[0], win_rect[1]
+                                gx = int(ext.x) + (wx if win_shell != "xwayland" else 0)
+                                gy = int(ext.y) + (wy if win_shell != "xwayland" else 0)
+                                dist = abs(gx - target_box[0]) + abs(gy - target_box[1])
+                                if dist <= 24:
+                                    score += 80
+                        except Exception:
+                            pass
+                    candidates.append((score, node, act, short_role, nname, app_name, win_id))
+
+            for i in range(min(node.get_child_count(), 200)):
+                ch = node.get_child_at_index(i)
+                if ch:
+                    walk(ch, app_name, win_rect, win_title, win_id, win_shell, depth + 1)
+        except Exception:
+            pass
+
+    for i in range(n_apps):
+        try:
+            app = desktop.get_child_at_index(i)
+            if not app:
+                continue
+            aname = (app.get_name() or "app").strip()
+            dw = match_window_rect(aname, "", 0, 0, wins)
+            drect = (dw.get("content_rect") or dw["rect"]) if dw else [0, 0, 0, 0]
+            walk(
+                app,
+                aname,
+                drect,
+                dw["title"] if dw else "",
+                dw["id"] if dw else None,
+                (dw.get("shell") or "") if dw else "",
+                0,
+            )
+        except Exception:
+            continue
+
+    if not candidates:
+        raise RuntimeError(
+            f"no actionable AT-SPI2 element matched name={name!r}"
+            + (f" role={role!r}" if role else "")
+            + (f" window_id={target_window_id}" if target_window_id is not None else "")
+        )
+
+    candidates.sort(key=lambda c: c[0], reverse=True)
+    _, _node, act, short_role, nname, app_name, matched_win_id = candidates[0]
+    n_actions = act.get_n_actions()
+    action_names = [(idx, (act.get_action_name(idx) or "").strip()) for idx in range(n_actions)]
+
+    chosen_idx = 0
+    chosen_name = action_names[0][1] if action_names else ""
+    if aq:
+        matched_act = next(((i, nm) for i, nm in action_names if aq in nm.lower()), None)
+        if not matched_act:
+            avail = ", ".join(nm for _, nm in action_names)
+            raise RuntimeError(f"action {action_name!r} not available on {short_role} {nname!r} (available: {avail})")
+        chosen_idx, chosen_name = matched_act
+    else:
+        for pref in ("click", "press", "activate", "toggle", "open"):
+            matched_act = next(((i, nm) for i, nm in action_names if nm.lower() == pref), None)
+            if matched_act:
+                chosen_idx, chosen_name = matched_act
+                break
+
+    ok = bool(act.do_action(chosen_idx))
+    if not ok:
+        raise RuntimeError(f"AT-SPI2 do_action({chosen_name!r}) returned false on {short_role} {nname!r}")
+    return {
+        "acted": True,
+        "action": chosen_name,
+        "role": short_role,
+        "name": nname,
+        "app": app_name,
+        "window_id": matched_win_id,
+    }
 
 
 def annotate_with_pil(in_png: str, out_png: str, grid_step: int, som_items: list[dict] | None):
@@ -606,6 +772,15 @@ def main():
     p_res.add_argument("--swaysock", default=os.environ.get("SWAYSOCK", ""))
     p_res.add_argument("--fresh", action="store_true")
 
+    p_act = sub.add_parser("act")
+    p_act.add_argument("--refs-file", default="")
+    p_act.add_argument("--ref", type=int, default=None)
+    p_act.add_argument("--name", default="")
+    p_act.add_argument("--role", default="")
+    p_act.add_argument("--action", default="")
+    p_act.add_argument("--window", default="")
+    p_act.add_argument("--swaysock", default=os.environ.get("SWAYSOCK", ""))
+
     p_ann = sub.add_parser("annotate")
     p_ann.add_argument("--in", dest="in_png", required=True)
     p_ann.add_argument("--out", dest="out_png", required=True)
@@ -687,6 +862,37 @@ def main():
                 raise SystemExit(f"oma-use bg: ref [{args.ref}] not found (run 'oma-use bg tree' to refresh)")
             raise SystemExit(f"oma-use bg: no UI element matched name={args.name!r}" + (f" role={args.role!r}" if args.role else ""))
         print(json.dumps(target))
+        return
+
+    if args.cmd == "act":
+        name = args.name
+        role = args.role
+        target_box = None
+        target_window_id = None
+        if args.ref is not None:
+            if not args.refs_file or not os.path.isfile(args.refs_file):
+                raise SystemExit(f"oma-use bg act: ref [{args.ref}] not found (run 'oma-use bg tree' first)")
+            with open(args.refs_file) as f:
+                items = json.load(f)
+            ref_item = find_target(items, args.ref, None, None)
+            if not ref_item:
+                raise SystemExit(f"oma-use bg act: ref [{args.ref}] not found")
+            name = ref_item.get("name", "")
+            role = ref_item.get("role", "")
+            target_box = ref_item.get("box")
+            target_window_id = ref_item.get("window_id")
+        if not name and not role:
+            raise SystemExit("oma-use bg act: specify --ref N or --name QUERY")
+        res = semantic_act(
+            window_query=args.window,
+            name=name,
+            role=role,
+            action_name=args.action,
+            swaysock=args.swaysock,
+            target_box=target_box,
+            target_window_id=target_window_id,
+        )
+        print(json.dumps(res))
         return
 
     if args.cmd == "annotate":

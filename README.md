@@ -17,18 +17,18 @@ Two flagship capabilities in one tiny Bash + `jq` toolkit (zero Python venvs, ze
 ## Quick Install (Zero Sudo)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/0xkaitou/oma-use/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/keyclaw6/oma-use/main/install.sh | bash
 ```
 
 Or from a local clone:
 
 ```bash
-git clone https://github.com/0xkaitou/oma-use.git
+git clone https://github.com/keyclaw6/oma-use.git
 cd oma-use
 ./install.sh
 ```
 
-> **Note for `oma-use bg` (isolated hidden display):** Everything for live desktop control runs on 100% stock Omarchy packages (`hyprctl`, `jq`, `grim`, `wf-recorder`, `wtype`, `wl-clipboard`, `systemd-run`). For the isolated hidden display (`oma-use bg`), install `sway` once if not already present: `omarchy pkg add sway`.
+> **Note for `oma-use bg` (isolated hidden display):** Everything for live desktop control runs on 100% stock Omarchy packages (`hyprctl`, `jq`, `grim`, `wtype`, `wl-clipboard`, `systemd-run`). For `oma-use bg`, install `sway` (`omarchy pkg add sway`); optional interactive VNC viewing/takeover uses `wayvnc` + `tigervnc` (`vncviewer`), and XWayland Unicode typing uses `xdotool`.
 
 Installs into `~/.local/bin/`, `~/.local/lib/oma-use/`, and `~/.agents/skills/oma-use/` (auto-symlinking into Claude Code, Codex, Gemini/Antigravity, and OpenCode skill directories). Never modifies `/usr/share/omarchy`. Uninstall anytime with `./uninstall.sh`.
 
@@ -37,12 +37,15 @@ Installs into `~/.local/bin/`, `~/.local/lib/oma-use/`, and `~/.agents/skills/om
 Your agent gets its own seat — **your physical cursor never moves, your keyboard focus never shifts, your clipboard stays untouched, and browsers never hijack your open tabs**:
 
 ```bash
-# Start a hidden 1920x1080 Wayland display (use --session <name> for parallel agents!)
+# Start a hidden Wayland display (full-pixel borderless, eager XWayland, monitor-native or explicit size)
 oma-use bg start --size 1920x1080
+oma-use bg start --monitor DP-1 --disposable
 oma-use bg --session agent2 start --size 1280x720
 oma-use bg sessions
+oma-use bg reap                                # clean up disposable sessions whose owner exited
+oma-use bg claim run --label "task" -- <cmd>   # advisory OS-flock raw-input lock
 
-# Launch any GUI app, TUI, or browser (Chromium/Firefox auto-get isolated profiles + AT-SPI2)
+# Launch any GUI app, TUI, X11/Wine app, or browser (Chromium/Firefox auto-get isolated profiles + AT-SPI2)
 oma-use bg run --wait -- foot -e btop
 oma-use bg run --wait -- chromium https://omarchy.org
 
@@ -51,29 +54,32 @@ oma-use bg batch "swap 5 6" "resize 240 0 5" "layout splitv 6"
 oma-use bg float toggle 5
 oma-use bg fullscreen toggle 5
 
-# Semantic in-window targeting, reading & deterministic waits (zero pixel guessing, zero sleeps)
-oma-use bg tree                                # list clickable/editable elements [1..N] with global screen coords
+# Semantic in-window targeting, direct AT-SPI2 actions, reading & deterministic waits
+oma-use bg tree                                # list clickable/editable elements [1..N] with exact global coords
 oma-use bg read                                # dump visible text via AT-SPI2 (~40ms; --ocr fallback via tesseract)
 oma-use bg wait --name "Manual" --timeout 10   # wait until UI element appears (or --title Q / --idle)
 oma-use bg shot --som --out /tmp/som.png       # screenshot with numbered emerald [1..N] boxes + ref table
 oma-use bg shot --grid 200 --out /tmp/grid.png # crisp pixel coordinate ruler overlay (PIL or stock magick)
 oma-use bg click --ref 4                       # click element [4] directly from tree / --som
+oma-use bg act --name "Apply"                  # pointer-free AT-SPI2 Action.do_action()
 oma-use bg click --name "Get Omarchy"          # resolve & click by accessible name (optional --role button)
 oma-use bg type --name "Search" --clear --enter "hyprland"
 
-# Live floating PiP preview of the hidden display (watch a background agent live!)
-oma-use bg peek start --size 480x360
-oma-use bg peek stop
+# Silent focus-safe VNC watching & interactive human takeover (wayvnc + vncviewer)
+oma-use bg vnc start --json                    # loopback 127.0.0.1 wayvnc server
+oma-use bg view start --mode watch             # silent read-only viewer on hidden agent workspace
+oma-use bg view start --mode human             # interactive takeover (holds raw-input claim until closed)
+oma-use bg view stop
 
 # Agent's OWN cursor (zwlr_virtual_pointer_v1 — never touches your physical pointer)
 oma-use bg move 640 400
-oma-use bg click 640 400                      # --button right|middle, --double
+oma-use bg click 640 400 --hold-ms 400         # --button right|middle, --double, --hold-ms for 3D canvas picking
 oma-use bg scroll 3 640 400                   # +down / -up
 oma-use bg drag 200 300 700 300 --steps 12
 
-# Agent's OWN keyboard & clipboard (never touches your live seat or clipboard)
+# Agent's OWN keyboard (real evdev XKB keymap — works in Blender, XWayland/Wine, GTK, Qt, Chromium) & clipboard
 oma-use bg type "hello from hidden display"
-oma-use bg key ctrl+l Return
+oma-use bg key ctrl+s ctrl+l Return F3
 oma-use bg clip set "isolated clip" && oma-use bg clip get
 
 # Live 60fps screenshots & video recording of the hidden display while you work

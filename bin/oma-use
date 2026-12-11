@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-OMA_USE_VERSION="0.4.0"
+OMA_USE_VERSION="0.5.0"
 
 # Resolve script directory (follows symlinks)
 SCRIPT_PATH="${BASH_SOURCE[0]}"
@@ -1030,7 +1030,7 @@ cmd_doctor() {
     fi
   fi
 
-  local tools=(hyprctl jq grim wf-recorder wtype wl-copy wl-paste systemd-run omarchy ffprobe magick mpv sway python3 tesseract)
+  local tools=(hyprctl jq grim wf-recorder wtype xdotool wl-copy wl-paste systemd-run omarchy ffprobe magick mpv sway wayvnc vncviewer python3 tesseract)
   local rows=()
   local t p
   for t in "${tools[@]}"; do
@@ -1042,6 +1042,11 @@ cmd_doctor() {
     pil_ok=true
   fi
   rows+=("$(jq -n --argjson ok "$pil_ok" '{name: "python-pillow", present: $ok, path: (if $ok then "PIL" else "" end)}')")
+  local xkb_ok=false
+  if command -v python3 >/dev/null 2>&1 && python3 -c "import ctypes; ctypes.CDLL('libxkbcommon.so.0')" >/dev/null 2>&1; then
+    xkb_ok=true
+  fi
+  rows+=("$(jq -n --argjson ok "$xkb_ok" '{name: "libxkbcommon", present: $ok, path: (if $ok then "libxkbcommon.so.0" else "" end)}')")
   local atspi_reg=""
   for p in /usr/lib/at-spi2-registryd /usr/libexec/at-spi2-registryd; do
     [[ -x $p ]] && { atspi_reg="$p"; break; }

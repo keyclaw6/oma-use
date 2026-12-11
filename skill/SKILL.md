@@ -16,32 +16,38 @@ Use `oma-use` instead of guessing raw `hyprctl dispatch` syntax or touching the 
 When launching/testing GUI apps, clicking, typing, or browsing in the background, use **`oma-use bg`** — it runs an isolated headless Wayland display with its **own Wayland socket, own cursor, own keyboard, own clipboard, own private D-Bus, and isolated Chromium profile**. The user's physical cursor, keyboard focus, and clipboard are NEVER touched.
 
 ```bash
-oma-use bg [--session NAME] start [--size 1920x1080]   # parallel agents use distinct --session names!
+oma-use bg [--session NAME] start [--size 1920x1080 | --monitor DP-1] [--gaps] [--disposable]
 oma-use bg sessions [--json]                           # list all active hidden desktop sessions
-oma-use bg run --wait -- foot -e btop                  # Chromium/Brave get an isolated profile + AT-SPI2 automatically
+oma-use bg reap [--json]                               # stop & delete disposable sessions whose owner exited
+oma-use bg claim run --label "task" -- <cmd...>        # advisory OS-flock raw-input ownership claim
+oma-use bg run --wait -- foot -e btop                  # Chromium/Brave get an isolated profile + AT-SPI2; XWayland is ready eagerly
 oma-use bg windows [--json]
 oma-use bg batch "swap 5 6" "resize 200 0 5" "layout splitv 6"   # 1-frame atomic tiling inside bg
 oma-use bg split|move|swap|resize|float|fullscreen|layout ...
 
-# Semantic in-window targeting, reading & waiting (zero pixel guessing, zero flaky sleeps):
+# Semantic in-window targeting, direct AT-SPI2 actions, reading & waiting:
 oma-use bg tree [--window QUERY] [--all] [--json]
 oma-use bg read [--window QUERY] [--ocr] [--json]                # dump visible text via AT-SPI2 (~40ms) or --ocr fallback
 oma-use bg wait (--name Q | --title Q | --idle) [--timeout 10]   # wait deterministically for UI/title/frame settle
 oma-use bg shot --som [--window QUERY] [--out FILE] [--json]     # numbered [1..N] boxes + ref table
 oma-use bg shot --grid [200] [--out FILE]                        # pixel coordinate ruler overlay (PIL or magick)
-oma-use bg click --ref 4 [--double]                              # click element [4] from tree/--som
+oma-use bg click --ref 4 [--double] [--hold-ms 400] [--semantic] # click [4], hold-click (3D canvas), or semantic AT-SPI2 action
+oma-use bg act --name "Apply" [--role button]                    # pointer-free AT-SPI2 Action.do_action()
 oma-use bg click --name "Install" [--role button]                # find & click by accessible name
-oma-use bg type --name "Search" --clear --enter "hyprland"       # focus field by name, clear, type, submit
+oma-use bg type --name "Search" --clear --enter "hyprland"       # real evdev keyboard (Wayland & XWayland + Unicode)
 
-# Direct coordinates, keyboard, clipboard & live PiP peek:
-oma-use bg click 640 400 [--button right] [--double]
+# Direct coordinates, keyboard, clipboard, viewing & human takeover:
+oma-use bg click 640 400 [--button right] [--double] [--hold-ms 400]
 oma-use bg move 640 400                        # cursor move (or `move left <id>` for window move)
 oma-use bg scroll 3 [640 400]                  # +down / -up
 oma-use bg drag 200 300 700 300 [--steps 12]
 oma-use bg type "hello"
-oma-use bg key ctrl+l Return
+oma-use bg key ctrl+s Return F3                # real evdev keymap (works in Blender, GTK, Qt, Chromium, XWayland)
 oma-use bg clip set "text" && oma-use bg clip get
-oma-use bg peek [start|stop|status] [--size 480x360]   # live floating corner PiP preview of bg
+oma-use bg vnc start|stop|status [--port PORT] [--view-only]     # loopback wayvnc server on 127.0.0.1
+oma-use bg view start|stop|status [--mode watch|human] [--workspace auto|N] [--monitor DP-1]
+                                               # silent focus-safe VNC viewer (human mode holds raw-input claim)
+oma-use bg peek [start|stop|status] [--size 480x360] [--workspace auto|N]
 oma-use bg record start [--out FILE] && oma-use bg record stop --json
 oma-use bg clean                               # close all bg windows
 oma-use bg stop

@@ -22,7 +22,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-REPO_URL="${OMA_USE_REPO_URL:-https://github.com/0xkaitou/oma-use.git}"
+REPO_URL="${OMA_USE_REPO_URL:-https://github.com/keyclaw6/oma-use.git}"
 BIN_DIR="${OMA_USE_BIN_DIR:-$HOME/.local/bin}"
 LIB_DIR="${OMA_USE_LIB_DIR:-$HOME/.local/lib/oma-use}"
 SKILL_DIR="${OMA_USE_SKILL_DIR:-$HOME/.agents/skills/oma-use}"
@@ -54,7 +54,9 @@ for f in "$SRC_DIR"/bin/omarchy-hyprland-window-*; do
 done
 install -m 0644 "$SRC_DIR/lib/oma-use-hypr.sh" "$LIB_DIR/oma-use-hypr.sh"
 install -m 0755 "$SRC_DIR/lib/oma-use-bg-pointer.py" "$LIB_DIR/oma-use-bg-pointer.py"
+install -m 0755 "$SRC_DIR/lib/oma-use-bg-keyboard.py" "$LIB_DIR/oma-use-bg-keyboard.py"
 install -m 0755 "$SRC_DIR/lib/oma-use-a11y.py" "$LIB_DIR/oma-use-a11y.py"
+install -m 0755 "$SRC_DIR/lib/oma-use-lock.py" "$LIB_DIR/oma-use-lock.py"
 install -m 0644 "$SRC_DIR/skill/SKILL.md" "$SKILL_DIR/SKILL.md"
 
 # Wire the agent skill into any installed coding-agent harness skill directories

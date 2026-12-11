@@ -204,7 +204,7 @@ BarWidget {
     var sess = root.currentSessionObj ? root.currentSessionObj.session : "default"
     if (!validSessionName(sess) || actionProc.running) return
     if (subcmd === "peek") {
-      actionProc.command = [root.omaUseBin, "bg", "--session", sess, "peek", "start", "--size", "520x380"]
+      actionProc.command = [root.omaUseBin, "bg", "--session", sess, "peek", "start", "--size", "520x380", "--collaborate"]
       root.close()
     } else if (subcmd === "clean") {
       actionProc.command = [root.omaUseBin, "bg", "--session", sess, "clean"]

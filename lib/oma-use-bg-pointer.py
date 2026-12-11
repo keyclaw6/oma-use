@@ -173,6 +173,7 @@ def main():
     pc.add_argument("--height", type=int, required=True)
     pc.add_argument("--button", choices=sorted(BTN_CODES.keys()), default="left")
     pc.add_argument("--double", action="store_true")
+    pc.add_argument("--hold-ms", type=int, default=25)
 
     ps = sub.add_parser("scroll")
     ps.add_argument("notches", type=int)
@@ -227,9 +228,11 @@ def main():
             s.sendall(vp_motion_abs(vp, args.x, args.y, args.width, args.height) + vp_frame(vp))
             sync()
             count = 2 if args.double else 1
+            hold_s = max(0.001, args.hold_ms / 1000.0)
             for i in range(count):
                 s.sendall(vp_button(vp, code, True) + vp_frame(vp))
-                time.sleep(0.025)
+                sync()
+                time.sleep(hold_s)
                 s.sendall(vp_button(vp, code, False) + vp_frame(vp))
                 sync()
                 if i + 1 < count:
