@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
 # Zero-sudo user-space installer for oma-use (Omarchy Linux / Hyprland)
 # Usage:
-#   ./install.sh [--with-deps] [--no-plugin]
-#   curl -fsSL https://raw.githubusercontent.com/0xkaitou/oma-use/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/0xkaitou/oma-use/main/install.sh | bash -s -- --with-deps
+#   ./install.sh [--with-deps] [--no-plugin] [--no-skill]
+#   curl -fsSL https://raw.githubusercontent.com/keyclaw6/oma-use/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/keyclaw6/oma-use/main/install.sh | bash -s -- --with-deps
 
 set -euo pipefail
 
 WITH_DEPS=false
 WITH_PLUGIN=true
+WITH_SKILL=true
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --with-deps) WITH_DEPS=true; shift ;;
     --no-plugin) WITH_PLUGIN=false; shift ;;
+    --no-skill)  WITH_SKILL=false; shift ;;
     -h|--help)
-      echo "Usage: install.sh [--with-deps] [--no-plugin]" >&2
+      echo "Usage: install.sh [--with-deps] [--no-plugin] [--no-skill]" >&2
       echo "  --with-deps  Also install missing optional Omarchy packages (e.g. sway for oma-use bg)" >&2
       echo "  --no-plugin  Skip installing the Omarchy top-bar hover-peek plugin" >&2
+      echo "  --no-skill   Skip installing the standalone agent skill (use when integrated into another skill)" >&2
       exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
@@ -45,7 +48,7 @@ else
   SRC_DIR="$TMP_CLONE"
 fi
 
-mkdir -p "$BIN_DIR" "$LIB_DIR" "$SKILL_DIR"
+mkdir -p "$BIN_DIR" "$LIB_DIR"
 
 install -m 0755 "$SRC_DIR/bin/oma-use" "$BIN_DIR/oma-use"
 install -m 0755 "$SRC_DIR/bin/oma-use-bg" "$BIN_DIR/oma-use-bg"
@@ -57,20 +60,27 @@ install -m 0755 "$SRC_DIR/lib/oma-use-bg-pointer.py" "$LIB_DIR/oma-use-bg-pointe
 install -m 0755 "$SRC_DIR/lib/oma-use-bg-keyboard.py" "$LIB_DIR/oma-use-bg-keyboard.py"
 install -m 0755 "$SRC_DIR/lib/oma-use-a11y.py" "$LIB_DIR/oma-use-a11y.py"
 install -m 0755 "$SRC_DIR/lib/oma-use-lock.py" "$LIB_DIR/oma-use-lock.py"
-install -m 0644 "$SRC_DIR/skill/SKILL.md" "$SKILL_DIR/SKILL.md"
 
-# Wire the agent skill into any installed coding-agent harness skill directories
 linked=()
-for harness_skills in \
-  "$HOME/.claude/skills" \
-  "$HOME/.codex/skills" \
-  "$HOME/.gemini/config/skills" \
-  "$HOME/.config/opencode/skills"; do
-  if [[ -d $harness_skills ]]; then
-    ln -sfn "$SKILL_DIR" "$harness_skills/oma-use"
-    linked+=("$harness_skills/oma-use")
-  fi
-done
+if [[ $WITH_SKILL == true ]]; then
+  mkdir -p "$SKILL_DIR"
+  install -m 0644 "$SRC_DIR/skill/SKILL.md" "$SKILL_DIR/SKILL.md"
+  skill_parent_real=$(readlink -f "$(dirname "$SKILL_DIR")" 2>/dev/null || dirname "$SKILL_DIR")
+  # Wire the agent skill into any installed coding-agent harness skill directories
+  # (skip harnesses whose skills root already symlinks to the shared skills folder)
+  for harness_skills in \
+    "$HOME/.claude/skills" \
+    "$HOME/.codex/skills" \
+    "$HOME/.gemini/config/skills" \
+    "$HOME/.config/opencode/skills"; do
+    if [[ -d $harness_skills ]]; then
+      harness_real=$(readlink -f "$harness_skills" 2>/dev/null || printf '%s' "$harness_skills")
+      [[ $harness_real == "$skill_parent_real" ]] && continue
+      ln -sfn "$SKILL_DIR" "$harness_skills/oma-use"
+      linked+=("$harness_skills/oma-use")
+    fi
+  done
+fi
 
 # Seed status.json so the bar plugin's FileView watches it cleanly from boot (zero polling)
 BG_STATE_DIR="${OMA_USE_BG_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/oma-use/bg}"
@@ -92,9 +102,11 @@ if [[ $WITH_PLUGIN == true && -d "$SRC_DIR/plugin/0xkaitou.oma-use" ]]; then
 fi
 
 echo "Installed oma-use into $BIN_DIR"
-echo "Installed agent skill into $SKILL_DIR"
-if (( ${#linked[@]} > 0 )); then
-  printf 'Linked skill into: %s\n' "${linked[*]}"
+if [[ $WITH_SKILL == true ]]; then
+  echo "Installed agent skill into $SKILL_DIR"
+  if (( ${#linked[@]} > 0 )); then
+    printf 'Linked skill into: %s\n' "${linked[*]}"
+  fi
 fi
 
 case ":$PATH:" in
